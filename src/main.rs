@@ -38,23 +38,62 @@ fn main() {
     if !common::global_init() {
         return;
     }
-    use clap::App;
+    use clap::{Command, Arg};
     use hbb_common::log;
-    let args = format!(
-        "-p, --port-forward=[PORT-FORWARD-OPTIONS] 'Format: remote-id:local-port:remote-port[:remote-host]'
-        -c, --connect=[REMOTE_ID] 'test only'
-        -k, --key=[KEY] ''
-       -s, --server=[] 'Start server'",
-    );
-    let matches = App::new("rustdesk")
+    let matches = Command::new("rustdesk")
         .version(crate::VERSION)
         .author("Purslane Ltd<info@rustdesk.com>")
         .about("RustDesk command line tool")
-        .args_from_usage(&args)
+        .arg(
+            Arg::new("port-forward")
+                .short('p')
+                .long("port-forward")
+                .value_name("PORT-FORWARD-OPTIONS")
+                .help("Format: remote-id:local-port:remote-port[:remote-host]")
+        )
+        .arg(
+            Arg::new("connect")
+                .short('c')
+                .long("connect")
+                .value_name("REMOTE_ID")
+                .help("Test connection only")
+        )
+        .arg(
+            Arg::new("remote-desktop")
+                .long("remote-desktop")
+                .value_name("REMOTE_ID")
+                .help("Connect to remote desktop (requires --id-server, --relay-server, --key)")
+        )
+        .arg(
+            Arg::new("id-server")
+                .long("id-server")
+                .value_name("ID_SERVER")
+                .help("ID server address (e.g., example.com:21116)")
+        )
+        .arg(
+            Arg::new("relay-server")
+                .long("relay-server")
+                .value_name("RELAY_SERVER")
+                .help("Relay server address (e.g., example.com:21117)")
+        )
+        .arg(
+            Arg::new("key")
+                .short('k')
+                .long("key")
+                .value_name("KEY")
+                .help("Encryption key")
+        )
+        .arg(
+            Arg::new("server")
+                .short('s')
+                .long("server")
+                .help("Start server")
+        )
         .get_matches();
     use hbb_common::{config::LocalConfig, env_logger::*};
     init_from_env(Env::default().filter_or(DEFAULT_FILTER_ENV, "info"));
-    if let Some(p) = matches.value_of("port-forward") {
+    
+    if let Some(p) = matches.get_one::<String>("port-forward") {
         let options: Vec<String> = p.split(":").map(|x| x.to_owned()).collect();
         if options.len() < 3 {
             log::error!("Wrong port-forward options");
@@ -80,7 +119,7 @@ fn main() {
         }
         common::test_rendezvous_server();
         common::test_nat_type();
-        let key = matches.value_of("key").unwrap_or("").to_owned();
+        let key = matches.get_one::<String>("key").map(|s| s.as_str()).unwrap_or("").to_owned();
         let token = LocalConfig::get_option("access_token");
         cli::start_one_port_forward(
             options[0].clone(),
@@ -90,15 +129,29 @@ fn main() {
             key,
             token,
         );
-    } else if let Some(p) = matches.value_of("connect") {
+    } else if let Some(remote_id) = matches.get_one::<String>("remote-desktop") {
+        let id_server = matches.get_one::<String>("id-server").map(|s| s.as_str()).unwrap_or("").to_owned();
+        let relay_server = matches.get_one::<String>("relay-server").map(|s| s.as_str()).unwrap_or("").to_owned();
+        let key = matches.get_one::<String>("key").map(|s| s.as_str()).unwrap_or("").to_owned();
+        
+        if id_server.is_empty() {
+            eprintln!("Error: --id-server is required when using --remote-desktop");
+            std::process::exit(1);
+        }
+        
+        cli::connect_remote_desktop(remote_id.clone(), id_server, relay_server, key);
+    } else if let Some(p) = matches.get_one::<String>("connect") {
         common::test_rendezvous_server();
         common::test_nat_type();
-        let key = matches.value_of("key").unwrap_or("").to_owned();
+        let key = matches.get_one::<String>("key").map(|s| s.as_str()).unwrap_or("").to_owned();
         let token = LocalConfig::get_option("access_token");
-        cli::connect_test(p, key, token);
-    } else if let Some(p) = matches.value_of("server") {
+        cli::connect_test(p.as_str(), key, token);
+    } else if matches.contains_id("server") {
         log::info!("id={}", hbb_common::config::Config::get_id());
         crate::start_server(true, false);
+    } else {
+        eprintln!("No command specified. Use --help for usage information.");
+        std::process::exit(1);
     }
     common::global_clean();
 }
